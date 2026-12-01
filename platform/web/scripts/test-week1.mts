@@ -10,6 +10,7 @@ process.env.STRIPE_SECRET_KEY ??= "sk_test_placeholder";
 const WH_SECRET = "whsec_test_placeholder";
 
 let failNext = false;
+let crmTasks = 0;
 const server = createServer((req, res) => {
   const url = new URL(req.url!, "http://x");
   const auth = req.headers.authorization ?? "";
@@ -18,6 +19,7 @@ const server = createServer((req, res) => {
   if (key !== "good-key-123456") return send(401, { error: "bad key" });
   if (failNext) return send(500, { error: "down" });
   const base = `http://localhost:${(server.address() as { port: number }).port}/v1`;
+  if (url.pathname === "/v1/tasks" && req.method === "POST") { crmTasks++; return send(200, { id: 900 + crmTasks }); }
   if (url.pathname === "/v1/identity") return send(200, { account: 1 });
   if (url.pathname === "/v1/people") {
     const offset = Number(url.searchParams.get("offset") ?? 0);
@@ -32,7 +34,7 @@ const server = createServer((req, res) => {
   }
   if (url.pathname === "/v1/deals") return send(200, {
     _metadata: { nextLink: null },
-    deals: [{ id: 10, name: "123 Sample Ave", pipelineName: "2 Sellers", stageName: "Pending", price: 350000, projectedCloseDate: "2026-12-18", people: [{ id: 2 }] }],
+    deals: [{ id: 10, name: "123 Sample Ave", pipelineName: "2 Sellers", stageName: "Pending", price: 350000, projectedCloseDate: new Date(Date.now() + 24 * 3600 * 1000).toISOString(), people: [{ id: 2 }] }],
   });
   send(404, {});
 });
@@ -45,6 +47,8 @@ const { encryptSecret, decryptSecret } = await import("../src/lib/crypto");
 const { buildConnector } = await import("../src/lib/connectors");
 const { syncConnection, syncAll } = await import("../src/lib/sync");
 const { applyStripeEvent } = await import("../src/lib/billing");
+const { evaluateRules, runTask, runAuto, setAutoMode } = await import("../src/lib/queue");
+const { getWidgets, setWidget, moveWidget } = await import("../src/lib/widgets");
 
 let passed = 0;
 async function check(name: string, fn: () => Promise<void> | void) {
@@ -129,6 +133,93 @@ await check("connector refuses a next-page link that points off the CRM", async 
   await assert.rejects(() => crm.listContacts({ cursor: "http://169.254.169.254/latest" }), /outside/);
 });
 
+// ---- Queue, credits, Auto Mode, layout ----
+const tasksOf = (ws: string, where = "true") => q<{ id: string; task_type: string; status: string; title: string }>(`select id, task_type, status, title from tasks where workspace_id = $1 and ${where} order by title`, [ws]);
+const credits = async (ws: string) => (await q<{ credits_balance: number }>("select credits_balance from workspaces where id = $1", [ws]))[0].credits_balance;
+
+await check("sync builds call tasks for cold leads and a deadline task, once", async () => {
+  const first = await tasksOf(a.workspaceId);
+  // Sample Buyer (11 days), Sample Seller and Sample Investor (never) are cold. One deal closes inside 48 hours.
+  assert.deepEqual(first.map((t) => t.task_type).sort(), ["deadline_check", "follow_up_call", "follow_up_call", "follow_up_call"]);
+  assert.equal(await evaluateRules(a.workspaceId), 0);
+  assert.equal((await tasksOf(a.workspaceId)).length, 4);
+});
+
+await check("running a call task writes to the CRM and spends one credit", async () => {
+  const [t] = await tasksOf(a.workspaceId, "task_type = 'follow_up_call'");
+  const [mem] = await q<{ id: string }>("select id from members where workspace_id = $1", [a.workspaceId]);
+  const before = await credits(a.workspaceId);
+  const r = await runTask(a.workspaceId, t.id, mem.id);
+  assert.equal(r.ok, true);
+  assert.equal(crmTasks, 1);
+  assert.equal(await credits(a.workspaceId), before - 1);
+  const [log] = await q<{ n: string }>("select count(*) n from action_log where task_id = $1 and approved_by = $2", [t.id, mem.id]);
+  assert.equal(log.n, "1");
+  assert.equal((await runTask(a.workspaceId, t.id, mem.id)).ok, false); // cannot run twice
+  assert.equal(crmTasks, 1);
+});
+
+await check("another workspace cannot run this workspace's task", async () => {
+  const [t] = await tasksOf(a.workspaceId, "status = 'queued' and task_type = 'follow_up_call'");
+  assert.equal((await runTask(b.workspaceId, t.id, null)).ok, false);
+  assert.equal(crmTasks, 1);
+});
+
+await check("with no credits a task does not run and stays in the queue", async () => {
+  const [t] = await tasksOf(a.workspaceId, "status = 'queued' and task_type = 'follow_up_call'");
+  const saved = await credits(a.workspaceId);
+  await q("update workspaces set credits_balance = 0 where id = $1", [a.workspaceId]);
+  assert.equal((await runTask(a.workspaceId, t.id, null)).message, "Out of credits.");
+  assert.equal(crmTasks, 1);
+  assert.equal((await tasksOf(a.workspaceId, `id = '${t.id}'`))[0].status, "queued");
+  await q("update workspaces set credits_balance = $2 where id = $1", [a.workspaceId, saved]);
+});
+
+await check("Auto Mode off runs nothing. Auto Mode on runs the call tasks only", async () => {
+  assert.equal(await runAuto(a.workspaceId), 0);
+  await setAutoMode(a.workspaceId, 2);
+  assert.equal(await runAuto(a.workspaceId), 2);
+  assert.equal(crmTasks, 3);
+  const left = await tasksOf(a.workspaceId, "status = 'queued'");
+  assert.deepEqual(left.map((t) => t.task_type), ["deadline_check"]);
+  await setAutoMode(a.workspaceId, 0);
+});
+
+await check("Auto Mode can never send a client-facing task", async () => {
+  const [t] = await q<{ id: string }>("insert into tasks (workspace_id, module, task_type, risk, title) values ($1,'marketing','client_email','client_facing','Test send') returning id", [a.workspaceId]);
+  await setAutoMode(a.workspaceId, 2);
+  await runAuto(a.workspaceId);
+  assert.equal((await runTask(a.workspaceId, t.id, null)).message, "Needs your approval.");
+  assert.equal((await tasksOf(a.workspaceId, `id = '${t.id}'`))[0].status, "queued");
+  await assert.rejects(() => q("update tasks set status = 'sent' where id = $1", [t.id])); // the database refuses too
+  await q("delete from tasks where id = $1", [t.id]);
+  await setAutoMode(a.workspaceId, 0);
+});
+
+await check("a deadline marked done stays done after the next sync", async () => {
+  const [t] = await tasksOf(a.workspaceId, "task_type = 'deadline_check'");
+  const [mem] = await q<{ id: string }>("select id from members where workspace_id = $1", [a.workspaceId]);
+  const before = await credits(a.workspaceId);
+  assert.equal((await runTask(a.workspaceId, t.id, mem.id)).ok, true);
+  assert.equal(await credits(a.workspaceId), before); // free
+  await syncConnection(conn.id);
+  const [d] = await q<{ open: string; total: string }>("select count(*) filter (where completed_at is null) open, count(*) total from deal_dates where workspace_id = $1", [a.workspaceId]);
+  assert.deepEqual(d, { open: "0", total: "1" });
+  assert.equal((await tasksOf(a.workspaceId, "status = 'queued'")).length, 0);
+});
+
+await check("dashboard blocks can be hidden and reordered per workspace", async () => {
+  await setWidget(a.workspaceId, "counts", false);
+  await moveWidget(a.workspaceId, "queue", -1);
+  await moveWidget(a.workspaceId, "queue", -1);
+  const mine = await getWidgets(a.workspaceId);
+  assert.equal(mine[0].key, "queue");
+  assert.equal(mine.find((w) => w.key === "counts")!.enabled, false);
+  const theirs = await getWidgets(b.workspaceId);
+  assert.equal(theirs[0].key, "auto_mode");
+  assert.ok(theirs.every((w) => w.enabled));
+});
+
 const stripe = new Stripe("sk_test_placeholder");
 async function deliver(type: string, object: Record<string, unknown>) {
   const payload = JSON.stringify({ id: `evt_${tag}`, object: "event", type, data: { object } });
@@ -141,6 +232,12 @@ await check("paid checkout activates only that workspace", async () => {
   await deliver("checkout.session.completed", { id: "cs_1", client_reference_id: a.workspaceId, customer: `cus_${tag}` });
   assert.equal(await status(a.workspaceId), "active");
   assert.equal(await status(b.workspaceId), "trialing");
+});
+
+await check("a paid month refills credits to the plan amount", async () => {
+  await q("update workspaces set credits_balance = 3 where id = $1", [a.workspaceId]);
+  await deliver("invoice.paid", { id: "in_1", customer: `cus_${tag}` });
+  assert.equal(await credits(a.workspaceId), 60);
 });
 
 await check("a forged billing event is rejected", async () => {

@@ -11,6 +11,9 @@ export interface Member {
   fullName: string | null;
   role: string;
   subscriptionStatus: string;
+  plan: string;
+  credits: number;
+  timezone: string;
 }
 
 export async function currentMember(): Promise<Member | null> {
@@ -18,7 +21,8 @@ export async function currentMember(): Promise<Member | null> {
   if (!session) return null;
   const rows = await q<Member>(
     `select m.id as "memberId", m.workspace_id as "workspaceId", w.name as "workspaceName",
-            m.email, m.full_name as "fullName", m.role, w.subscription_status as "subscriptionStatus"
+            m.email, m.full_name as "fullName", m.role, w.subscription_status as "subscriptionStatus",
+            w.plan, w.credits_balance as credits, m.timezone
        from members m join workspaces w on w.id = m.workspace_id
       where m.auth_user_id = $1`,
     [session.user.id],

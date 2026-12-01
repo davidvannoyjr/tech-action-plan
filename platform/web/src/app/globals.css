@@ -30,3 +30,12 @@ form { display: flex; flex-direction: column; gap: 12px; }
 .row:last-child { border-bottom: 0; }
 .err { color: #9B1C1C; font-size: 14px; margin: 0; }
 .hero { padding-top: 56px; gap: 18px; } .hero h1 { font-size: clamp(34px, 7vw, 54px); line-height: 1.05; }
+.stack { display: flex; flex-direction: column; gap: 10px; }
+.headline { display: flex; justify-content: space-between; align-items: center; }
+.pair { display: flex; gap: 8px; flex-wrap: wrap; } .pair form { flex: 1; } .pair .btn { width: 100%; }
+.pair.tight { flex-wrap: nowrap; align-items: center; } .pair.tight form { flex: none; }
+.pill.info { background: #E8EEFD; color: #1E3A8A; text-decoration: none; }
+.card.dark { background: var(--ink); color: #fff; border-color: var(--ink); } .card.dark .sub { color: #B8C4D6; } .card.dark label { color: #fff; }
+select { min-height: 46px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; font: inherit; background: #fff; color: var(--ink); }
+.row.mid { align-items: center; }
+.btn.sq { min-height: 44px; width: 44px; padding: 0; } .btn.sw { min-height: 44px; width: 60px; padding: 0; }

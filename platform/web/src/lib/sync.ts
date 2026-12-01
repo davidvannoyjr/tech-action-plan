@@ -2,6 +2,7 @@ import { pool, q } from "./db";
 import { decryptSecret } from "./crypto";
 import { buildConnector } from "./connectors";
 import type { Provider } from "./connectors/contract";
+import { evaluateRules, runAuto } from "./queue";
 
 const MAX_PAGES = 200;
 
@@ -61,11 +62,12 @@ export async function syncConnection(connectionId: string): Promise<SyncResult> 
              returning id`,
             [conn.workspace_id, conn.id, d.externalId, d.contactExternalId, d.kind, d.status, d.address, d.priceCents, d.closingDate, JSON.stringify(d.raw)],
           );
-          // Replace only the open dates the CRM owns. Completed ones stay as a record.
-          await db.query("delete from deal_dates where deal_id = $1 and completed_at is null", [rows[0].id]);
+          // Keep one row per label. A date already marked done stays done.
+          await db.query("delete from deal_dates where deal_id = $1 and completed_at is null and not (label = any($2))", [rows[0].id, d.dates.map((x) => x.label)]);
           for (const dt of d.dates) {
             await db.query(
-              "insert into deal_dates (workspace_id, deal_id, label, due_at, completed_at) values ($1,$2,$3,$4,$5)",
+              `insert into deal_dates (workspace_id, deal_id, label, due_at, completed_at) values ($1,$2,$3,$4,$5)
+               on conflict (deal_id, label) do update set due_at = excluded.due_at`,
               [conn.workspace_id, rows[0].id, dt.label, dt.dueAt, dt.completedAt],
             );
           }
@@ -77,6 +79,9 @@ export async function syncConnection(connectionId: string): Promise<SyncResult> 
     }
 
     await q("update crm_connections set last_sync_at = now(), last_sync_error = null, status = 'active' where id = $1", [conn.id]);
+    // Fresh data in. Build today's tasks, then let Auto Mode work if it is on.
+    await evaluateRules(conn.workspace_id);
+    await runAuto(conn.workspace_id);
     return { connectionId, ok: true, contacts, deals };
   } catch (e) {
     const error = e instanceof Error ? e.message : "Unknown error";

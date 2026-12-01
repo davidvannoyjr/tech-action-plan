@@ -18,7 +18,7 @@ Beta price: $59 a month. Target: first 100 users in 30 days.
 | CRMs | Follow Up Boss (two-way first). Lofty, Sure Send CRM, GoHighLevel (read-only first). |
 | AI control | Low-risk tasks run alone. Anything a client sees needs approval. |
 | Form | Web app, phone-first. Native apps at 1,000 users. |
-| Brand | New and standalone. Not VNRE. Not DVN The System. |
+| Brand | New and standalone. Company-neutral. Works for any agent at any brokerage. No brokerage name is built in. |
 
 ## How it fits together
 
@@ -135,6 +135,43 @@ Not yet proven:
 - Nothing is deployed. No hosted database exists yet.
 - Google sign-in, password reset email, and the scheduler entry are not set up.
 - Sync is a full pull each time. Good for beta size. Needs a changed-since pull before 1,000 users.
+
+## Product structure
+
+The dashboard, cut down to what a real estate agent uses. Built items are marked.
+
+| Area | What it holds | Status |
+|---|---|---|
+| Top bar | Product name, alerts, Edit layout, menu | Edit layout built |
+| Menu: Credits | Balance, usage, top up | Balance and usage built |
+| Menu: Plan | Plan and billing | Built, Stripe not live |
+| Menu: Account | Profile, CRM connection | CRM connection built |
+| Menu: Team | Seats for an assistant or team | Later |
+| Status | Auto Mode with a time limit | Built |
+| Status | Night task: one job queued for overnight | Next |
+| Pipeline | Contacts, open deals, deadlines in 48 hours | Built |
+| Tasks | Call list, deadline checks, drafts to approve | Calls and deadlines built |
+| Listings and deals | Active listings, contracts, dates | Data syncs, screen next |
+| Documents | Seller updates, market notes, offer summaries | Next |
+| Marketing | Email, Facebook, Instagram, LinkedIn, Google Business | Next, one switch each |
+| Assistant | Ask a question about your own business | Later |
+
+Left out on purpose: site hosting controls, traffic stats, cold outreach to strangers,
+paid ads, and a shared sending address. An agent sends from their own CRM, email,
+and social accounts, so their name and their opt-outs always apply.
+
+## Week 2 status (2026-12-01)
+
+Built and tested locally:
+
+- Rules: a lead goes cold after 7 days with no contact. A deal date inside 48 hours raises a check.
+- Task queue on Today, with run and dismiss.
+- Credits: 60 a month on the beta plan. One credit per task run. Refill on each paid month.
+- Auto Mode: runs call reminders into the CRM for 1 to 24 hours. It can never send anything a client sees.
+- Edit dashboard: show, hide, and reorder the Today blocks.
+
+The credit count, the 7 days, and the 25-calls-a-day cap are starting values. Change them in
+`web/src/lib/plans.ts` and `web/src/lib/queue.ts`.
 
 ## Open items
 

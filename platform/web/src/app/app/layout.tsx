@@ -19,6 +19,7 @@ export default function AppLayout({ children }: LayoutProps<"/app">) {
         <Link href="/app/leads">Leads</Link>
         <Link href="/app/connect">CRM</Link>
         <Link href="/app/billing">Billing</Link>
+        <Link href="/app/settings">Layout</Link>
       </nav>
     </>
   );
