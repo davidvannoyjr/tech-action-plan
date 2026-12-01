@@ -59,7 +59,7 @@ of tasks plus three views of the same data.
 |---|---|---|
 | App | Next.js on Vercel | One codebase for site and app. No servers to manage. |
 | Database | Postgres on Neon | Managed. Branches for safe testing. Scales up later. |
-| Sign-in | Managed auth with email and Google | Do not build sign-in by hand. |
+| Sign-in | Better Auth, email and password. Google later. | A proven library. Sign-in is not built by hand. |
 | Billing | Stripe subscriptions | One plan, $59. |
 | AI | Claude API | Drafts and research. Cost is tracked per workspace. |
 | Jobs | Scheduled sync plus a job table in Postgres | Simple and good to about 1,000 users. |
@@ -96,8 +96,45 @@ protect that are `workspace_id` on every row and the connector contract.
 
 ## Files
 
-- `db/schema.sql`: the first database tables.
-- `connectors/contract.ts`: the contract every CRM adapter must meet.
+- `db/schema.sql`: the app's database tables.
+- `web/`: the app (Next.js).
+- `web/src/lib/connectors/contract.ts`: the contract every CRM adapter must meet.
+- `web/src/lib/connectors/follow-up-boss.ts`: the first adapter.
+- `web/src/lib/sync.ts`: pulls a CRM into our tables.
+- `web/src/lib/billing.ts`: applies Stripe events.
+- `web/scripts/test-week1.mts`: the week 1 checks.
+
+## Run it
+
+```
+cd web
+cp env.example .env.local    # then fill it in
+npm install
+npm run migrate              # creates app tables and sign-in tables
+npm run dev
+npm test                     # needs DATABASE_URL and BETTER_AUTH_SECRET set
+```
+
+The sync endpoint is `GET /api/cron/sync` with `Authorization: Bearer <CRON_SECRET>`.
+Point a scheduler at it every 2 hours.
+
+## Week 1 status (2026-12-01)
+
+Built and tested locally:
+
+- Sign-up and sign-in (Better Auth, email and password). Each sign-up gets its own workspace.
+- Follow Up Boss connect, key check, encrypted key storage, full sync of people and deals.
+- Today, Leads, CRM, and Billing screens.
+- Stripe checkout route and webhook handler.
+
+Not yet proven:
+
+- Follow Up Boss was tested against a fake server, not a live account. Field names follow
+  their public API and need one live check.
+- Stripe was tested with signed test events, not a real Stripe account.
+- Nothing is deployed. No hosted database exists yet.
+- Google sign-in, password reset email, and the scheduler entry are not set up.
+- Sync is a full pull each time. Good for beta size. Needs a changed-since pull before 1,000 users.
 
 ## Open items
 
