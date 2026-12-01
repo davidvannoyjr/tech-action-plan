@@ -1,0 +1,106 @@
+# Agent Platform (name pending)
+
+Working home for the new product. It moves to its own repo later.
+
+## What it is
+
+A phone-first web app that runs a solo agent's business each day.
+It sits on top of the CRM the agent already pays for.
+Beta price: $59 a month. Target: first 100 users in 30 days.
+
+## Decisions locked (2026-12-01)
+
+| Topic | Decision |
+|---|---|
+| Buyer | Solo agent now. Team seats later. |
+| Modules | AI task queue, Leads, Deals, Marketing. All four in beta. |
+| Data | Sits on top of the agent's CRM. No built-in CRM. |
+| CRMs | Follow Up Boss (two-way first). Lofty, Sure Send CRM, GoHighLevel (read-only first). |
+| AI control | Low-risk tasks run alone. Anything a client sees needs approval. |
+| Form | Web app, phone-first. Native apps at 1,000 users. |
+| Brand | New and standalone. Not VNRE. Not DVN The System. |
+
+## How it fits together
+
+```
+ CRM (FUB, Lofty, Sure Send, GHL)
+        |
+   Connector layer      one contract, one adapter per CRM
+        |
+   Sync store           our copy of contacts, deals, events, per workspace
+        |
+   Rules engine         goes cold, deadline near, listing stale
+        |
+   Task queue           the product. Every module writes tasks here.
+     /     \
+ auto-run   needs approval
+     \     /
+   Action log           what ran, what was sent, who approved
+```
+
+The task queue is the core. Leads, Deals, and Marketing are three sources
+of tasks plus three views of the same data.
+
+## The four modules
+
+1. **Task queue.** Each task has a type, a risk level, a draft, and a status.
+   `risk = internal` runs alone (research, comps, notes, drafts).
+   `risk = client_facing` waits for a tap (texts, emails, posts).
+2. **Leads.** Ranked call list each morning. Rule: no contact in N days for
+   the lead's stage. Output: who, why, and one next action.
+3. **Deals.** Listings and contracts with dated deadlines. Rule: any deadline
+   inside 48 hours with no done flag. Rule: listing with no showing in N days.
+4. **Marketing.** Drafts for just-listed posts, seller updates, and market
+   notes. All client-facing, so all need approval.
+
+## Stack for the first 100 users
+
+| Layer | Choice | Why |
+|---|---|---|
+| App | Next.js on Vercel | One codebase for site and app. No servers to manage. |
+| Database | Postgres on Neon | Managed. Branches for safe testing. Scales up later. |
+| Sign-in | Managed auth with email and Google | Do not build sign-in by hand. |
+| Billing | Stripe subscriptions | One plan, $59. |
+| AI | Claude API | Drafts and research. Cost is tracked per workspace. |
+| Jobs | Scheduled sync plus a job table in Postgres | Simple and good to about 1,000 users. |
+
+## Safety rules, from day one
+
+- Every row carries `workspace_id`. No query runs without it.
+- CRM keys are encrypted at rest. They never reach the browser.
+- Every outbound message is logged with who approved it.
+- AI spend has a monthly cap per workspace.
+- A failed sync shows the last good data with a timestamp. Never a blank screen.
+- Texting and email follow consent law (TCPA, CAN-SPAM). Sends go through the
+  agent's own CRM or number, so their opt-outs apply.
+
+## Scale path
+
+| Stage | What changes |
+|---|---|
+| 100 | One app, one database, in-database job queue. |
+| 1,000 | Dedicated job workers. Read copy of the database. Native phone apps. Support desk. Team seats. |
+| 100,000 | Database split by workspace. Queue service. AI cost controls per plan. SOC 2 audit. Status page and on-call. |
+
+Nothing in the 100-user build blocks the later stages. The two choices that
+protect that are `workspace_id` on every row and the connector contract.
+
+## 30-day plan
+
+| Week | Ships |
+|---|---|
+| 1 | Sign-in, billing, workspace, Follow Up Boss connect and first sync. |
+| 2 | Rules engine, task queue, Today and Leads screens. |
+| 3 | Deals and Marketing screens. AI drafts with the approval flow. |
+| 4 | Read-only Lofty, Sure Send, GoHighLevel. Public site. Beta invites. |
+
+## Files
+
+- `db/schema.sql`: the first database tables.
+- `connectors/contract.ts`: the contract every CRM adapter must meet.
+
+## Open items
+
+- Product name.
+- Test logins for Lofty, Sure Send CRM, and GoHighLevel.
+- Which AI drafts need a brokerage disclaimer by state.
